@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>華麗生成式藝術 - 多點觸控</title>
+    <style>
+        body {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background: radial-gradient(circle at center, #0a0a2e, #16213e, #0f3460);
+            font-family: 'Arial', sans-serif;
+            touch-action: none;
+            user-select: none;
+        }
+
+        #canvas {
+            display: block;
+            cursor: none;
+            background: linear-gradient(45deg, #1a1a3a, #2d1b69, #0f0f23);
+        }
+
+        .controls {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 100;
+            display: flex;
+            gap: 15px;
+            flex-wrap: wrap;
+        }
+
+        .control-btn {
+            padding: 12px 20px;
+            background: rgba(255, 255, 255, 0.1);
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            border-radius: 25px;
+            color: white;
+            font-size: 14px;
+            font-weight: bold;
+            cursor: pointer;
+            backdrop-filter: blur(10px);
+            transition: all 0.3s ease;
+            text-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
+        }
+
+        .control-btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+            border-color: rgba(255, 255, 255, 0.6);
+            box-shadow: 0 0 20px rgba(255, 255, 255, 0.3);
+            transform: translateY(-2px);
+        }
+
+        .control-btn.active {
+            background: rgba(255, 100, 255, 0.3);
+            border-color: rgba(255, 100, 255, 0.8);
+            box-shadow: 0 0 25px rgba(255, 100, 255, 0.5);
+        }
+
+        .info {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            color: rgba(255, 255, 255, 0.7);
+            font-size: 12px;
+            text-align: right;
+            backdrop-filter: blur(5px);
+            padding: 10px;
+            border-radius: 10px;
+            background: rgba(0, 0, 0, 0.2);
+        }
+
+        @keyframes glow {
+            0%, 100% { opacity: 0.8; }
+            50% { opacity: 1; }
+        }
+
+        .glow {
+            animation: glow 2s ease-in-out infinite;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+    
+    <div class="controls">
+        <button class="control-btn active" onclick="setMode('explosion')">💥 爆炸粒子</button>
+        <button class="control-btn" onclick="setMode('ripple')">🌊 水波紋</button>
+        <button class="control-btn" onclick="setMode('mixed')">✨ 混合模式</button>
+        <button class="control-btn" onclick="clearCanvas()">🧹 清除</button>
+        <button class="control-btn glow" onclick="toggleAutoMode()">🎨 自動模式</button>
+    </div>
+
+    <div class="info">
+        <div>多點觸控支援 | iPad 最佳化</div>
+        <div>觸摸螢幕創造華麗藝術</div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        
+        // 設置畫布大小
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+
+        // 全域變數
+        let particles = [];
+        let ripples = [];
+        let mode = 'explosion';
+        let autoMode = false;
+        let autoTimer = null;
+        let touchPoints = new Map();
+        
+        // 顏色調色盤
+        const colors = [
+            '#ff006e', '#fb5607', '#ffbe0b', '#8338ec', '#3a86ff',
+            '#06ffa5', '#ff4081', '#00e676', '#ff5722', '#e91e63',
+            '#9c27b0', '#673ab7', '#3f51b5', '#2196f3', '#00bcd4',
+            '#009688', '#4caf50', '#cddc39', '#ffeb3b', '#ffc107'
+        ];
+
+        // 粒子類別
+        class Particle {
+            constructor(x, y, color, type = 'explosion') {
+                this.x = x;
+                this.y = y;
+                this.vx = (Math.random() - 0.5) * (type === 'explosion' ? 15 : 8);
+                this.vy = (Math.random() - 0.5) * (type === 'explosion' ? 15 : 8);
+                this.life = 1;
+                this.decay = Math.random() * 0.02 + 0.005;
+                this.size = Math.random() * (type === 'explosion' ? 8 : 12) + 2;
+                this.color = color;
+                this.type = type;
+                this.angle = Math.random() * Math.PI * 2;
+                this.spin = (Math.random() - 0.5) * 0.2;
+                this.gravity = type === 'explosion' ? 0.1 : 0.05;
+                this.bounce = 0.7;
+                this.trail = [];
+            }
+
+            update() {
+                // 保存軌跡
+                this.trail.push({x: this.x, y: this.y, life: this.life});
+                if (this.trail.length > 8) this.trail.shift();
+
+                // 更新位置
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vy += this.gravity;
+                this.angle += this.spin;
+                
+                // 邊界反彈
+                if (this.x < 0 || this.x > canvas.width) {
+                    this.vx *= -this.bounce;
+                    this.x = Math.max(0, Math.min(canvas.width, this.x));
+                }
+                if (this.y > canvas.height) {
+                    this.vy *= -this.bounce;
+                    this.y = canvas.height;
+                    this.vx *= 0.9; // 摩擦力
+                }
+                
+                // 生命週期
+                this.life -= this.decay;
+                this.size *= 0.995;
+                
+                return this.life > 0 && this.size > 0.1;
+            }
+
+            draw() {
+                ctx.save();
+                
+                // 繪製軌跡
+                for (let i = 0; i < this.trail.length; i++) {
+                    const point = this.trail[i];
+                    const alpha = (i / this.trail.length) * this.life * 0.3;
+                    ctx.globalAlpha = alpha;
+                    ctx.fillStyle = this.color;
+                    ctx.beginPath();
+                    ctx.arc(point.x, point.y, this.size * 0.3, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                
+                // 主粒子
+                ctx.globalAlpha = this.life;
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.angle);
+                
+                // 創建漸層
+                const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, this.size);
+                gradient.addColorStop(0, this.color);
+                gradient.addColorStop(0.7, this.color + '80');
+                gradient.addColorStop(1, this.color + '00');
+                
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                
+                if (this.type === 'explosion') {
+                    // 星形粒子
+                    const spikes = 5;
+                    const outerRadius = this.size;
+                    const innerRadius = this.size * 0.4;
+                    
+                    for (let i = 0; i < spikes * 2; i++) {
+                        const radius = i % 2 === 0 ? outerRadius : innerRadius;
+                        const angle = (i * Math.PI) / spikes;
+                        const x = Math.cos(angle) * radius;
+                        const y = Math.sin(angle) * radius;
+                        
+                        if (i === 0) ctx.moveTo(x, y);
+                        else ctx.lineTo(x, y);
+                    }
+                } else {
+                    // 圓形粒子
+                    ctx.arc(0, 0, this.size, 0, Math.PI * 2);
+                }
+                
+                ctx.fill();
+                
+                // 發光效果
+                ctx.shadowBlur = 20;
+                ctx.shadowColor = this.color;
+                ctx.fill();
+                
+                ctx.restore();
+            }
+        }
+
+        // 水波紋類別
+        class Ripple {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.radius = 0;
+                this.maxRadius = Math.random() * 200 + 100;
+                this.life = 1;
+                this.decay = 0.008;
+                this.color = color;
+                this.thickness = Math.random() * 8 + 3;
+                this.speed = Math.random() * 3 + 2;
+                this.pulses = [];
+                
+                // 創建多重脈衝
+                for (let i = 0; i < 3; i++) {
+                    this.pulses.push({
+                        delay: i * 15,
+                        started: false,
+                        radius: 0
+                    });
+                }
+            }
+
+            update() {
+                this.radius += this.speed;
+                this.life -= this.decay;
+                
+                // 更新脈衝
+                this.pulses.forEach(pulse => {
+                    if (!pulse.started && this.radius > pulse.delay) {
+                        pulse.started = true;
+                    }
+                    if (pulse.started) {
+                        pulse.radius += this.speed * 0.8;
+                    }
+                });
+                
+                return this.life > 0 && this.radius < this.maxRadius;
+            }
+
+            draw() {
+                ctx.save();
+                
+                // 主波紋
+                ctx.globalAlpha = this.life;
+                ctx.strokeStyle = this.color;
+                ctx.lineWidth = this.thickness * this.life;
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = this.color;
+                
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.stroke();
+                
+                // 繪製脈衝
+                this.pulses.forEach((pulse, index) => {
+                    if (pulse.started && pulse.radius < this.maxRadius) {
+                        ctx.globalAlpha = this.life * (0.6 - index * 0.15);
+                        ctx.lineWidth = (this.thickness - index) * this.life;
+                        ctx.beginPath();
+                        ctx.arc(this.x, this.y, pulse.radius, 0, Math.PI * 2);
+                        ctx.stroke();
+                    }
+                });
+                
+                ctx.restore();
+            }
+        }
+
+        // 創建爆炸效果
+        function createExplosion(x, y, intensity = 1) {
+            const color = colors[Math.floor(Math.random() * colors.length)];
+            const particleCount = Math.floor(30 * intensity);
+            
+            for (let i = 0; i < particleCount; i++) {
+                particles.push(new Particle(x, y, color, 'explosion'));
+            }
+            
+            // 添加一些特殊粒子
+            for (let i = 0; i < 5; i++) {
+                const specialParticle = new Particle(x, y, color, 'special');
+                specialParticle.size *= 2;
+                specialParticle.decay *= 0.5;
+                particles.push(specialParticle);
+            }
+        }
+
+        // 創建水波紋
+        function createRipple(x, y, intensity = 1) {
+            const color = colors[Math.floor(Math.random() * colors.length)];
+            
+            for (let i = 0; i < Math.floor(3 * intensity); i++) {
+                setTimeout(() => {
+                    ripples.push(new Ripple(x, y, color));
+                }, i * 100);
+            }
+        }
+
+        // 混合效果
+        function createMixedEffect(x, y, intensity = 1) {
+            createExplosion(x, y, intensity * 0.7);
+            createRipple(x, y, intensity * 0.8);
+        }
+
+        // 觸控事件處理
+        function handleTouch(e) {
+            e.preventDefault();
+            
+            const rect = canvas.getBoundingClientRect();
+            const touches = e.touches || [e];
+            
+            for (let touch of touches) {
+                const x = (touch.clientX - rect.left) * (canvas.width / rect.width);
+                const y = (touch.clientY - rect.top) * (canvas.height / rect.height);
+                
+                const intensity = Math.random() * 0.8 + 0.5;
+                
+                switch (mode) {
+                    case 'explosion':
+                        createExplosion(x, y, intensity);
+                        break;
+                    case 'ripple':
+                        createRipple(x, y, intensity);
+                        break;
+                    case 'mixed':
+                        createMixedEffect(x, y, intensity);
+                        break;
+                }
+            }
+        }
+
+        // 事件監聽器
+        canvas.addEventListener('touchstart', handleTouch);
+        canvas.addEventListener('touchmove', handleTouch);
+        canvas.addEventListener('mousedown', handleTouch);
+        canvas.addEventListener('mousemove', (e) => {
+            if (e.buttons === 1) handleTouch(e);
+        });
+
+        // 控制函數
+        function setMode(newMode) {
+            mode = newMode;
+            document.querySelectorAll('.control-btn').forEach(btn => btn.classList.remove('active'));
+            event.target.classList.add('active');
+        }
+
+        function clearCanvas() {
+            particles = [];
+            ripples = [];
+        }
+
+        function toggleAutoMode() {
+            autoMode = !autoMode;
+            const btn = event.target;
+            
+            if (autoMode) {
+                btn.textContent = '🎨 自動中...';
+                btn.classList.add('active');
+                autoTimer = setInterval(() => {
+                    const x = Math.random() * canvas.width;
+                    const y = Math.random() * canvas.height;
+                    const randomMode = ['explosion', 'ripple', 'mixed'][Math.floor(Math.random() * 3)];
+                    const oldMode = mode;
+                    mode = randomMode;
+                    
+                    switch (mode) {
+                        case 'explosion':
+                            createExplosion(x, y, Math.random() * 0.8 + 0.3);
+                            break;
+                        case 'ripple':
+                            createRipple(x, y, Math.random() * 0.8 + 0.3);
+                            break;
+                        case 'mixed':
+                            createMixedEffect(x, y, Math.random() * 0.8 + 0.3);
+                            break;
+                    }
+                    
+                    mode = oldMode;
+                }, 800);
+            } else {
+                btn.textContent = '🎨 自動模式';
+                btn.classList.remove('active');
+                clearInterval(autoTimer);
+            }
+        }
+
+        // 動畫循環
+        function animate() {
+            // 創建拖尾效果
+            ctx.fillStyle = 'rgba(10, 10, 46, 0.1)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // 更新和繪製粒子
+            particles = particles.filter(particle => {
+                const alive = particle.update();
+                if (alive) particle.draw();
+                return alive;
+            });
+            
+            // 更新和繪製水波紋
+            ripples = ripples.filter(ripple => {
+                const alive = ripple.update();
+                if (alive) ripple.draw();
+                return alive;
+            });
+            
+            requestAnimationFrame(animate);
+        }
+
+        // 啟動動畫
+        animate();
+
+        // 歡迎效果
+        setTimeout(() => {
+            for (let i = 0; i < 5; i++) {
+                setTimeout(() => {
+                    const x = Math.random() * canvas.width;
+                    const y = Math.random() * canvas.height;
+                    createMixedEffect(x, y, 1.2);
+                }, i * 300);
+            }
+        }, 500);
+    </script>
+<script>(function(){function c(){var b=a.contentDocument||a.contentWindow.document;if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'9879ddfae1ec8276',t:'MTc1OTI5OTc2Mi4wMDAwMDA='};var a=document.createElement('script');a.nonce='';a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>
+
